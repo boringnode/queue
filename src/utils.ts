@@ -15,6 +15,12 @@ export interface ResolvedRetention {
   maxCount: number
 }
 
+export function validateDedupTtl(ttl: number): void {
+  if (!Number.isSafeInteger(ttl) || ttl <= 0) {
+    throw new Error('dedup.ttl must be a positive duration (a safe integer in milliseconds)')
+  }
+}
+
 export function resolveRetention(retention?: JobRetention): ResolvedRetention {
   if (retention === undefined || retention === true) {
     return { keep: false, maxAge: 0, maxCount: 0 }

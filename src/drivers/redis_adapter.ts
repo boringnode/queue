@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Redis, type RedisOptions } from 'ioredis'
 import { DEFAULT_PRIORITY } from '../constants.js'
-import { calculateScore } from '../utils.js'
+import { calculateScore, validateDedupTtl } from '../utils.js'
 import type {
   Adapter,
   AcquiredJob,
@@ -423,6 +423,7 @@ export class RedisAdapter implements Adapter {
     const executeAt = Date.now() + delay
 
     if (jobData.dedup) {
+      if (jobData.dedup.ttl !== undefined) validateDedupTtl(jobData.dedup.ttl)
       const dedupKey = this.#getDedupKey(queue, jobData.dedup.id)
       const [payloadData, payloadIsUndefined] = encodeRedisJobPayloadOverlay(jobData.payload)
       const result = (await this.#connection.eval(
@@ -467,6 +468,7 @@ export class RedisAdapter implements Adapter {
     const score = calculateScore(priority, timestamp)
 
     if (jobData.dedup) {
+      if (jobData.dedup.ttl !== undefined) validateDedupTtl(jobData.dedup.ttl)
       const dedupKey = this.#getDedupKey(queue, jobData.dedup.id)
       const [payloadData, payloadIsUndefined] = encodeRedisJobPayloadOverlay(jobData.payload)
       const result = (await this.#connection.eval(

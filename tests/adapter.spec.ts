@@ -124,6 +124,17 @@ test.group('Adapter | Redis', (group) => {
     createAdapter: () => new RedisAdapter(connection),
   })
 
+  test('a fractional dedup TTL leaves no pending job', async ({ assert }) => {
+    const adapter = new RedisAdapter(connection)
+    const job = { id: 'first', name: 'TestJob', payload: {}, attempts: 0 }
+    await assert.rejects(() => adapter.push({ ...job, dedup: { id: 'key', ttl: 1.5 } }), /integer/)
+    assert.equal(await adapter.size(), 0)
+    assert.deepEqual(await adapter.push({ ...job, dedup: { id: 'key', ttl: 1000 } }), {
+      outcome: 'added',
+      jobId: 'first',
+    })
+  })
+
   test('dispatches and watches for an ACL user without channel permissions', async ({
     assert,
     cleanup,

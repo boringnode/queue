@@ -1,6 +1,6 @@
 import { jobDispatchRuntime } from './job_dispatch_runtime.js'
 import type { AdapterSelector, DispatchResult, Duration, JobOptions } from './types/main.js'
-import { parse } from './utils.js'
+import { parse, validateDedupTtl } from './utils.js'
 
 /**
  * Fluent builder for dispatching jobs to the queue.
@@ -220,9 +220,7 @@ export class JobDispatcher<T> {
     let parsedTtl: number | undefined
     if (options.ttl !== undefined) {
       parsedTtl = parse(options.ttl)
-      if (!Number.isFinite(parsedTtl) || parsedTtl <= 0) {
-        throw new Error('dedup.ttl must be a positive duration')
-      }
+      validateDedupTtl(parsedTtl)
     }
 
     this.#dedup = {

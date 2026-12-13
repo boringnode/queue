@@ -453,12 +453,14 @@ test.group('JobDispatcher | dedup', () => {
     )
   })
 
-  test('should throw when ttl is zero', ({ assert }) => {
-    assert.throws(
-      () => new JobDispatcher('TestJob', {}).dedup({ id: 'x', ttl: 0 }),
-      'dedup.ttl must be a positive duration'
-    )
-  })
+  for (const ttl of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    test(`should reject a dedup ttl of ${ttl} milliseconds`, ({ assert }) => {
+      assert.throws(
+        () => new JobDispatcher('TestJob', {}).dedup({ id: 'x', ttl }),
+        'dedup.ttl must be a positive duration'
+      )
+    })
+  }
 
   test('should throw when dedup id exceeds 400 chars', ({ assert }) => {
     assert.throws(
