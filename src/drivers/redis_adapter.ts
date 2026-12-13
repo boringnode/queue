@@ -68,6 +68,15 @@ function isRedisConnection(config?: RedisConfig): config is Redis {
   return !!config && 'defineCommand' in config && typeof config.defineCommand === 'function'
 }
 
+// ioredis resolves exec() even when individual commands failed.
+function checkResults(results: [Error | null, unknown][] | null) {
+  if (!results) throw new Error('Redis transaction aborted')
+  for (const [error] of results) {
+    if (error) throw error
+  }
+  return results
+}
+
 /**
  * Create a new Redis adapter factory.
  * Accepts either a Redis instance or Redis options.
@@ -167,6 +176,7 @@ export class RedisAdapter implements Adapter {
         .multi()
         .bzpopmin(`${markers[0].key}::probe`, 0)
         .exec()
+        .then(checkResults)
         .catch((error: { previousErrors?: Error[] }) => {
           // EXECABORT tells nothing: the NOPERM error is the one to log.
           throw error.previousErrors?.[0] ?? error
@@ -530,7 +540,7 @@ export class RedisAdapter implements Adapter {
     }
 
     multi.zadd(keys.marker, 0, '0')
-    await multi.exec()
+    await multi.exec().then(checkResults)
   }
 
   size(): Promise<number> {
@@ -685,11 +695,7 @@ export class RedisAdapter implements Adapter {
       pipeline.hgetall(`${scheduleDataPrefix}${id}`)
     }
 
-    const results = await pipeline.exec()
-    if (!results) {
-      return []
-    }
-
+    const results = await pipeline.exec().then(checkResults)
     const schedules: ScheduleData[] = []
 
     for (const [, data] of results) {
@@ -748,6 +754,7 @@ export class RedisAdapter implements Adapter {
       .srem(schedulesIndexKey, id)
       .zrem(schedulesDueKey, id)
       .exec()
+      .then(checkResults)
   }
 
   async migrate(): Promise<void> {

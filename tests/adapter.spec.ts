@@ -124,6 +124,26 @@ test.group('Adapter | Redis', (group) => {
     createAdapter: () => new RedisAdapter(connection),
   })
 
+  test('pushMany rejects when a command fails inside EXEC', async ({ assert }) => {
+    const adapter = new RedisAdapter(connection)
+    await connection.set('jobs::default::pending', 'wrong type')
+    const job = { id: 'batch', name: 'TestJob', payload: {}, attempts: 0 }
+    await assert.rejects(() => adapter.pushMany([job]), /WRONGTYPE/)
+  })
+
+  test('deleteSchedule rejects when its index cannot be updated', async ({ assert }) => {
+    const adapter = new RedisAdapter(connection)
+    await connection.set('schedules::index', 'wrong type')
+    await assert.rejects(() => adapter.deleteSchedule('daily'), /WRONGTYPE/)
+  })
+
+  test('listSchedules rejects when a pipeline command fails', async ({ assert }) => {
+    const adapter = new RedisAdapter(connection)
+    await connection.sadd('schedules::index', 'daily')
+    await connection.set('schedules::data::daily', 'wrong type')
+    await assert.rejects(() => adapter.listSchedules(), /WRONGTYPE/)
+  })
+
   test('a fractional dedup TTL leaves no pending job', async ({ assert }) => {
     const adapter = new RedisAdapter(connection)
     const job = { id: 'first', name: 'TestJob', payload: {}, attempts: 0 }
@@ -322,6 +342,15 @@ test.group('Adapter | Redis', (group) => {
     assert.isTrue(await waiting)
     assert.equal((await worker.claimDueSchedule())?.id, 'lost-marker')
   }).timeout(5000)
+
+  test('refuses to watch when the blocking probe fails during EXEC', async ({ assert }) => {
+    await connection.set('jobs::default::marker::probe', 'wrong type')
+    const adapter = new RedisAdapter(connection)
+    await assert.rejects(async () => {
+      const watcher = await adapter.watch(['default'])
+      await watcher.close()
+    }, /WRONGTYPE/)
+  })
 
   test('refuses to watch for an ACL user that cannot block', async ({ assert, cleanup }) => {
     await connection.call(
