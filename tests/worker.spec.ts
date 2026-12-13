@@ -1131,6 +1131,38 @@ test.group('Worker', () => {
     assert.isTrue(jobCompleted, 'Job should have completed before worker stopped')
   })
 
+  test('breaking out of process() drains the job before restarting', async ({
+    assert,
+    cleanup,
+  }) => {
+    class RestartedJob extends Job {
+      async execute() {}
+    }
+
+    const fixture = createWorkerFixture({ worker: { stalledThreshold: 20 } })
+    const { worker, adapter } = fixture
+    cleanup(() => fixture.cleanup())
+    adapter.finalizations.block(1)
+    await fixture.push(RestartedJob, { id: 'before-break' })
+    for await (const cycle of worker.process(['default'])) {
+      assert.equal(cycle.type, 'started')
+      break
+    }
+
+    await fixture.push(RestartedJob, { id: 'after-break' })
+    const restart = fixture.start()
+    await adapter.renewals.waitForStarted(adapter.renewals.calls + 1)
+    assert.equal(adapter.acquisitions.calls, 1)
+    adapter.finalizations.release(1)
+    const result = await Promise.race([
+      restart.then(() => 'stopped'),
+      adapter.finalizations.waitForStarted(2).then(() => 'restarted'),
+    ])
+    assert.equal(result, 'restarted')
+    await worker.stop()
+    await restart
+  })
+
   test('should finish stopping before a new start can acquire jobs', async ({
     assert,
     cleanup,

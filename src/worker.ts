@@ -285,6 +285,7 @@ export class Worker {
    *
    * This is the low-level processing interface used by callers that consume
    * `started`, `completed`, `idle`, and `error` events directly.
+   * Leaving the loop starts shutdown. Await stop() to wait for running jobs.
    *
    * @param queues - Queue names to process in priority order
    */
@@ -298,7 +299,13 @@ export class Worker {
 
     if (shutdownGeneration !== this.#shutdownGeneration) return
 
-    yield* this.#useSession(queues).process()
+    const session = this.#useSession(queues)
+    const cycles = session.process()
+    try {
+      yield* cycles
+    } finally {
+      if (this.#session === session) void this.stop()
+    }
   }
 
   #useSession(queues: string[]): WorkerSession {

@@ -222,6 +222,40 @@ test.group('WorkerSession', () => {
     assert.equal(completionObservers, 1)
   })
 
+  test('reports the last completion before idle when it arrives during a poll', async ({
+    assert,
+    cleanup,
+  }) => {
+    const adapter = new ControllableAdapter()
+    const session = createSession({ adapter, settings: { concurrency: 2, idleDelay: 1 } })
+    adapter.finalizations.block(1)
+    // The initial fill finds one job and one empty slot. Hold the next poll.
+    adapter.acquisitions.block(3)
+    cleanup(async () => {
+      adapter.releaseAll()
+      await session.stop()
+    })
+
+    await adapter.pushOn('default', {
+      id: 'last-job',
+      name: 'TestJob',
+      payload: {},
+      attempts: 0,
+      priority: 0,
+    })
+
+    assert.equal((await session.processCycle())?.type, 'started')
+    const next = session.processCycle()
+    await adapter.acquisitions.waitForStarted(3)
+    adapter.finalizations.release(1)
+    await adapter.finalizations.waitForSettled(1)
+    await setTimeout(0)
+    adapter.acquisitions.release(3)
+
+    assert.equal((await next)?.type, 'completed')
+    assert.equal((await session.processCycle())?.type, 'idle')
+  })
+
   test('stops cleanly with a completion wait pending', async ({ assert, cleanup }) => {
     const adapter = new ControllableAdapter()
     const execution = Promise.withResolvers<void>()
@@ -353,6 +387,27 @@ test.group('WorkerSession', () => {
       () => session.start(),
       'Configuration error. Reason: WorkerSession already has an active cycle consumer'
     )
+  })
+
+  test('does not probe another queue after stopping during an empty pop', async ({
+    assert,
+    cleanup,
+  }) => {
+    const adapter = new ControllableAdapter()
+    const session = createSession({ adapter, queues: ['critical', 'default'] })
+    adapter.acquisitions.block(1)
+    cleanup(async () => {
+      adapter.releaseAll()
+      await session.stop()
+    })
+
+    const start = session.start()
+    await adapter.acquisitions.waitForStarted()
+    const stop = session.stop()
+    adapter.acquisitions.release(1)
+    await Promise.all([stop, start])
+
+    assert.deepEqual(adapter.polledQueues, ['critical'])
   })
 
   test('waits for an in-flight probe and its job without starting fan-out after stopping', async ({

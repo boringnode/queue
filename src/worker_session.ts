@@ -361,67 +361,64 @@ export class WorkerSession {
   }
 
   async *#cycles(): AsyncGenerator<WorkerCycle, void, unknown> {
+    if (!this.#running) return
+
     this.#heartbeat.start()
 
-    try {
-      while (this.#running) {
+    while (this.#running) {
+      try {
+        this.#watcher?.reset()
+        await this.#checkStalledJobs()
+
+        if (!this.#running) break
+
+        await this.#dispatchDueSchedules()
+
+        if (!this.#running) break
+
+        const fillOperation = this.#fillPool()
+        this.#fillOperation = fillOperation
+
         try {
-          this.#watcher?.reset()
-          await this.#checkStalledJobs()
+          const result = await fillOperation
 
-          if (!this.#running) break
-
-          await this.#dispatchDueSchedules()
-
-          if (!this.#running) break
-
-          const fillOperation = this.#fillPool()
-          this.#fillOperation = fillOperation
-
-          try {
-            const result = await fillOperation
-
-            for (const cycle of result.cycles) {
-              if (!this.#running) break
-              yield cycle
-            }
-
-            if (result.errors.length > 0 && this.#running) {
-              throw result.errors[0]
-            }
-          } finally {
-            if (this.#fillOperation === fillOperation) {
-              this.#fillOperation = undefined
-            }
+          for (const cycle of result.cycles) {
+            if (!this.#running) break
+            yield cycle
           }
 
-          if (!this.#running) break
-
-          if (this.#pool.isEmpty()) {
-            yield { type: 'idle', suggestedDelay: this.#settings.idleDelay }
-            continue
+          if (result.errors.length > 0 && this.#running) {
+            throw result.errors[0]
           }
-
-          const hasCapacity = this.#pool.hasCapacity(this.#settings.concurrency)
-          const completed = await this.#waitForCompletion(hasCapacity)
-
-          if (!this.#running) break
-          if (!completed) continue
-
-          yield { type: 'completed', queue: completed.queue, job: completed.job }
-        } catch (error) {
-          if (!this.#running) break
-
-          yield {
-            type: 'error',
-            error: error as Error,
-            suggestedDelay: parse(DEFAULT_ERROR_RETRY_DELAY),
+        } finally {
+          if (this.#fillOperation === fillOperation) {
+            this.#fillOperation = undefined
           }
         }
-      }
-    } finally {
-      if (!this.#stopping) {
-        await this.#heartbeat.stop()
+
+        if (!this.#running) break
+
+        // A pending wait can remove the last job while we poll for more work.
+        if (this.#pool.isEmpty() && !this.#completionOperation) {
+          yield { type: 'idle', suggestedDelay: this.#settings.idleDelay }
+          continue
+        }
+
+        const hasCapacity = this.#pool.hasCapacity(this.#settings.concurrency)
+        const completed = await this.#waitForCompletion(hasCapacity)
+
+        if (!this.#running) break
+        if (!completed) continue
+
+        yield { type: 'completed', queue: completed.queue, job: completed.job }
+      } catch (error) {
+        if (!this.#running) break
+
+        yield {
+          type: 'error',
+          error: error as Error,
+          suggestedDelay: parse(DEFAULT_ERROR_RETRY_DELAY),
+        }
       }
     }
   }
@@ -666,6 +663,8 @@ export class WorkerSession {
 
   async #acquireNextJob(): Promise<{ job: AcquiredJob; queue: string } | null> {
     for (const queue of this.#queues) {
+      if (!this.#running) break
+
       const job = await this.#wrapInternal(() => this.#adapter.popFrom(queue))
 
       if (!job) continue
