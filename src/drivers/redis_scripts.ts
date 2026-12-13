@@ -409,33 +409,25 @@ ${REDIS_LEASE_LUA}
     end
   end
 
-  -- Prune by age
+  -- Both limits remove a prefix of the same history, oldest first.
+  local prune = 0
   if max_age and max_age > 0 then
-    local cutoff = now - max_age
-    local expired = redis.call('ZRANGEBYSCORE', index_key, 0, cutoff)
-    if #expired > 0 then
-      local finished = finished_ids(expired)
-      delete_dedup_for(finished)
-      redis.call('ZREM', index_key, unpack(expired))
-      redis.call('HDEL', history_key, unpack(expired))
-      delete_jobs_data(data_key, overlay_key, finished)
-    end
+    prune = redis.call('ZCOUNT', index_key, '-inf', now - max_age)
+  end
+  if max_count and max_count > 0 then
+    prune = math.max(prune, redis.call('ZCARD', index_key) - max_count)
   end
 
-  -- Prune by count
-  if max_count and max_count > 0 then
-    local size = tonumber(redis.call('ZCARD', index_key))
-    if size > max_count then
-      local excess = size - max_count
-      local stale = redis.call('ZRANGE', index_key, 0, excess - 1)
-      if #stale > 0 then
-        local finished = finished_ids(stale)
-        delete_dedup_for(finished)
-        redis.call('ZREM', index_key, unpack(stale))
-        redis.call('HDEL', history_key, unpack(stale))
-        delete_jobs_data(data_key, overlay_key, finished)
-      end
-    end
+  -- Bound every unpack, including the data and overlay deletes, to Lua's stack.
+  while prune > 0 do
+    local batch = math.min(prune, 1000)
+    local stale = redis.call('ZRANGE', index_key, 0, batch - 1)
+    local finished = finished_ids(stale)
+    delete_dedup_for(finished)
+    redis.call('ZREM', index_key, unpack(stale))
+    redis.call('HDEL', history_key, unpack(stale))
+    delete_jobs_data(data_key, overlay_key, finished)
+    prune = prune - batch
   end
 
   return 1

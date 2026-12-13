@@ -766,6 +766,26 @@ test.group('Adapter | Redis', (group) => {
     }
   })
 
+  test('prunes 10,000 jobs without exceeding the Lua unpack limit', async ({ assert }) => {
+    const adapter = new RedisAdapter(connection)
+    const job = { name: 'TestJob', payload: {}, attempts: 0 }
+    const prefix = 'jobs::default::'
+    const seed = connection.pipeline()
+    for (let i = 0; i < 10_000; i++) {
+      const id = String(i)
+      seed.hset(`${prefix}data`, id, JSON.stringify({ ...job, id }))
+      seed.hset(`${prefix}completed`, id, '{"finishedAt":1}')
+      seed.zadd(`${prefix}completed::index`, 1, id)
+    }
+    await seed.exec()
+    assert.equal(await connection.hlen(`${prefix}completed`), 10_000)
+    await adapter.push({ ...job, id: 'latest' })
+    await adapter.completeJob((await adapter.pop())!, 'default', { count: 1 })
+    assert.deepEqual(await connection.hkeys(`${prefix}completed`), ['latest'])
+    assert.deepEqual(await connection.hkeys(`${prefix}data`), ['latest'])
+    assert.deepEqual(await connection.zrange(`${prefix}completed::index`, 0, '-1'), ['latest'])
+  }).timeout(10_000)
+
   test('history pruning keeps the data of a job id pushed again', async ({ assert }) => {
     const adapter = new RedisAdapter(connection)
     const queue = 'reused-id-prune-queue'
