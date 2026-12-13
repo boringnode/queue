@@ -410,6 +410,22 @@ test.group('Adapter | Redis', (group) => {
     assert.sameMembers(woken, [0, 1])
   })
 
+  test('skipping a duplicate does not wake an idle worker', async ({ assert, cleanup }) => {
+    const writer = new RedisAdapter(connection)
+    const watcher = await new RedisAdapter(connection).watch(['default'])
+    cleanup(() => watcher.close())
+    const { signal } = new AbortController()
+    const job = { id: 'first', name: 'TestJob', payload: {}, attempts: 0, dedup: { id: 'key' } }
+    await writer.push(job)
+    assert.isTrue(await watcher.wait(1000, signal, 0))
+    await writer.pop()
+
+    const duplicate = { ...job, id: 'second' }
+    await writer.push(duplicate)
+    await writer.pushLater(duplicate, 10)
+    assert.isFalse(await watcher.wait(150, signal, 0))
+  })
+
   test('hands a due time to another watcher when its watcher stops waiting', async ({
     assert,
     cleanup,

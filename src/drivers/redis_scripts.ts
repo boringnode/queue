@@ -157,13 +157,6 @@ ${REDIS_JOB_STORAGE_LUA}
 ${REDIS_DEDUP_LUA}
 ${MARKER_LUA}
 
-  -- The job may be skipped: a spurious marker only costs one worker a look.
-  if delayed then
-    mark_due(score)
-  else
-    mark_ready()
-  end
-
   local existing_result = resolve_dedup_existing_job(
     data_key,
     target_key,
@@ -181,6 +174,11 @@ ${MARKER_LUA}
 
   store_job_data(data_key, overlay_key, job_id, job_data)
   redis.call('ZADD', target_key, score, job_id)
+  if delayed then
+    mark_due(score)
+  else
+    mark_ready()
+  end
   redis.call('SET', dedup_key, job_id)
   if ttl > 0 then
     redis.call('PEXPIRE', dedup_key, ttl)
