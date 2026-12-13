@@ -109,24 +109,31 @@ export class JobExecutionRuntime {
   /**
    * Execute a single acquired Job attempt and return the adapter-facing outcome.
    */
-  execute(
+  async execute(
     job: AcquiredJob,
     queue: string,
     options: JobExecuteOptions = {}
   ): Promise<JobExecutionOutcome> {
     const executeMessage: JobExecuteMessage = { job, queue }
+    const timedOut: TimedOutExecution = {}
     const startTime = performance.now()
 
     const run = () =>
       executeChannel.tracePromise(async () => {
         try {
-          return await this.#executeAttempt(job, queue, executeMessage, options)
+          return await this.#executeAttempt(job, queue, executeMessage, options, timedOut)
         } finally {
           executeMessage.duration = Number((performance.now() - startTime).toFixed(2))
         }
       }, executeMessage)
 
-    return this.#executionWrapper(run, job, queue)
+    try {
+      return await this.#executionWrapper(run, job, queue)
+    } catch (error) {
+      // Without an outcome the caller cannot keep the handler's slot occupied.
+      await timedOut.timedOutExecution
+      throw error
+    }
   }
 
   /**
@@ -187,7 +194,8 @@ export class JobExecutionRuntime {
     job: AcquiredJob,
     queue: string,
     executeMessage: JobExecuteMessage,
-    executeOptions: JobExecuteOptions
+    executeOptions: JobExecuteOptions,
+    timedOut: TimedOutExecution
   ): Promise<JobExecutionOutcome> {
     let instance: Job
     let options: JobOptions | undefined
@@ -228,7 +236,6 @@ export class JobExecutionRuntime {
     const context = this.#createContext(job, queue)
     const resolvedOptions = this.#configResolver.resolveJobOptions(queue, options)
     const retryConfig = this.#configResolver.resolveRetryConfig(queue, options)
-    const timedOut: TimedOutExecution = {}
 
     try {
       await this.#executeJob(instance, job.payload, context, timeout, timedOut)

@@ -440,6 +440,51 @@ test.group('JobExecutionRuntime', () => {
     assert.deepEqual(unhandled, [])
   })
 
+  for (const source of ['backoff', 'executionWrapper']) {
+    test(`waits for a timed out handler before propagating ${source} errors`, async ({
+      assert,
+    }) => {
+      const failure = new Error(source)
+      const handler = Promise.withResolvers<void>()
+      const events: string[] = []
+
+      function fail(): never {
+        setImmediate(handler.resolve)
+        throw failure
+      }
+
+      class TimedOutJob extends Job {
+        static options = { timeout: 1, maxRetries: 1 }
+
+        async execute() {
+          await handler.promise
+          events.push('handler settled')
+          throw new Error('late handler failure')
+        }
+      }
+
+      const runtime = new JobExecutionRuntime({
+        resolveJob: async () => TimedOutJob,
+        configResolver: new QueueConfigResolver({
+          globalRetryConfig: { backoff: source === 'backoff' ? fail : undefined },
+        }),
+        executionWrapper: async (run) => {
+          const outcome = await run()
+          if (source === 'executionWrapper') fail()
+          return outcome
+        },
+      })
+
+      const result = await runtime.execute(acquiredJob(), 'default').catch((error) => {
+        events.push('runtime rejected')
+        return error
+      })
+
+      assert.deepEqual(events, ['handler settled', 'runtime rejected'])
+      assert.strictEqual(result, failure)
+    })
+  }
+
   test('aborts timed out Jobs and removes the abort listener', async ({ assert, cleanup }) => {
     const controller = new AbortController()
     const originalTimeout = AbortSignal.timeout
